@@ -1,27 +1,32 @@
 # MIRAGE: Benchmarking and Aligning Multi-Instance Image Editing
+
 [Ziqian Liu](https://scholar.google.com/citations?view_op=list_works&hl=en&user=_1FGL3UAAAAJ) and [Stephan Alaniz](https://scholar.google.com/citations?user=mzZa_yQAAAAJ&hl=en&oi=ao)
 
 [![arXiv](https://img.shields.io/badge/arXiv-Paper-b31b1b?logo=arxiv&logoColor=white)](https://arxiv.org/abs/2604.05180)
-[![dataset](https://img.shields.io/badge/🤗%20HuggingFace-Dataset-yellow)](https://huggingface.co/datasets/ziqiangoodgood/MIRAGE)
+[![MIRA-Bench](https://img.shields.io/badge/Hugging%20Face-MIRA--Bench-yellow)](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.1)
+
+[Benchmark](#benchmark-access) · [Quick Start](#quick-start) · [Inference](#2-inference) · [Evaluation](#3-evaluation)
 
 > **Abstract:** *Instruction-guided image editing has seen remarkable progress with models like FLUX.2 and Qwen-Image-Edit, yet they still struggle with complex scenarios involving multiple similar instances, each requiring individual edits. We observe that state-of-the-art models suffer from severe over-editing and spatial misalignment when faced with multiple identical instances and composite instructions. To address this, we introduce a comprehensive benchmark specifically designed to evaluate fine-grained consistency in multi-instance and multi-instruction settings. We further propose Multi-Instance Regional Alignment via Guided Editing (MIRAGE), a training-free framework for precise, localized editing. By leveraging a vision-language model to decompose complex instructions into region-specific subsets, MIRAGE employs a multi-branch parallel denoising strategy that injects target-region latents into the global representation while preserving background integrity through a reference trajectory. Extensive evaluations on MIRA-Bench and RefEdit-Bench demonstrate that our framework significantly outperforms existing methods in achieving precise instance-level modifications while maintaining strong background consistency.*
 
 ![overview](jpg/mybench_qualitative.png)
 **Fig. 1: Example images and instructions involving multiple similar instances and compositional edits.** Such scenarios are challenging for state-of-the-art models, which often introduce unintended modifications. In contrast, MIRAGE achieves precise instance-level editing while preserving background consistency.
 
-# Benchmark Access
+## Benchmark Access
 
 We release **MIRA-Bench**, a benchmark designed to evaluate image editing models in complex multi-instance scenarios involving referring expressions. Each sample consists of an image, a composite editing instruction combining five sub-instructions, and corresponding ground-truth masks.
 
 ### Benchmark Versions
 
-- **[MIRA-Bench-1.0](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.0):** The original benchmark containing 100 synthetic images, described in [arXiv v1](https://arxiv.org/abs/2604.05180v1).
-- **[MIRA-Bench-1.1](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.1):** The updated benchmark containing 200 real-world images, described in [arXiv v2](https://arxiv.org/abs/2604.05180v2).
+| Version | Images | Crop instructions | Paper |
+| --- | --- | --- | --- |
+| [MIRA-Bench v1.1](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.1) | 200 real-world images | `benchmark/crops_human/crop_instruction.jsonl` | [arXiv v2](https://arxiv.org/abs/2604.05180v2) |
+| [MIRA-Bench v1.0](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.0) | 100 synthetic images | `benchmark/crops/crop_instruction.jsonl` | [arXiv v1](https://arxiv.org/abs/2604.05180v1) |
 
 ![benchmark](jpg/benchmark_example.png)
 **Fig. 2: MIRA-Bench sample examples.** Easy (top) and hard (bottom) examples containing 3, 4, and 5 similar instances. The colors in the instructions correspond to the respective editing regions.
 
-# 1. Requirements
+## 1. Requirements
 Install the required dependencies:
 ```bash
 conda create -n mirage python=3.12 -y
@@ -35,8 +40,9 @@ echo 'export HF_TOKEN=xxx' >> ~/.bashrc
 source ~/.bashrc
 ```
 
-## Quick Start
-To quickly try MIRAGE, you can run the following commands directly. `MIRA-Bench-v1.1` will be automatically downloaded from Hugging Face, so no manual setup is required.
+### Quick Start
+
+`quick_start.py` downloads MIRA-Bench v1.1 from Hugging Face and uses its bundled crop annotations. Choose one model to get started.
 
 ```bash
 # FLUX.2 [klein]-9B + MIRAGE
@@ -49,16 +55,20 @@ python quick_start.py --model flux2_dev --output-dir results/flux2_dev
 python quick_start.py --model qwen2511 --output-dir results/qwen2511
 ```
 
-To run on `MIRA-Bench-v1.0` instead, pass `--dataset ziqiangoodgood/MIRA-Bench-v1.0`.
+Pass `--dataset ziqiangoodgood/MIRA-Bench-v1.0` to use the original benchmark. The script locates the crop annotations for either version automatically.
 
 If GPU memory is insufficient, you can enable CPU offloading by adding `--cpu-offload model` or even `--cpu-offload sequential`.
 `--patch-ratio` is the fraction of the denoising steps handled by the region branches, i.e. 1 - ρ in the paper. The default of 0.4 is the setting we use on MIRA-Bench; for single-instruction benchmarks such as RefEdit-Bench we use 0.2.
 
-# 2. Inference
-We provide MIRAGE integration pipelines for multiple base image editing models.
+## 2. Inference
 
-## 2.1 Target Localization
-Before running inference, first decompose the instructions and obtain the cropped regions of the target objects with a VLM. `--vlm` supports `Gemma-4-12B` and `Qwen3.5-9B`:
+The examples below assume you have downloaded MIRA-Bench v1.1 and its `benchmark/` directory is in the project root.
+
+### 2.1 Target Localization (Optional)
+
+Use a VLM to decompose instructions and localize targets when you need to generate your own crops. With the benchmark's bundled crop annotations, go directly to [inference](#22-base-model--mirage).
+
+`--vlm` accepts `qwen35` (Qwen3.5-9B, the default) or `gemma4` (Gemma 4 12B).
 
 ```bash
 python crop_image.py \
@@ -70,47 +80,53 @@ python crop_image.py \
   --vlm gemma4
 ```
 
-## 2.2 Base model + MIRAGE
-Run MIRAGE on a base model, where `--model` is one of `flux2_klein9b`, `flux2_dev` and `qwen2511`:
+### 2.2 Base Model + MIRAGE
+
+Choose `flux2_klein9b`, `flux2_dev`, or `qwen2511` for `--model`. This example uses the crops bundled with v1.1. For v1.0 or the crops generated in Section 2.1, use `benchmark/crops/crop_instruction.jsonl`.
+
 ```bash
 python inference.py \
   --model flux2_klein9b \
   --image-root benchmark \
   --instruction-jsonl benchmark/annotations.jsonl \
-  --crop-instruction-jsonl benchmark/crops/crop_instruction.jsonl \
+  --crop-instruction-jsonl benchmark/crops_human/crop_instruction.jsonl \
   --output-dir results/flux2_klein9b
 ```
 
-# 3. Evaluation
+## 3. Evaluation
 
-## LLM-based Metrics
-**PF**, **Cons** and **PQ** are all judged by GPT models (requires `OPENAI_API_KEY`):
+Use the same benchmark version, crop annotations, and output directory as in your inference run. The examples below evaluate the FLUX.2 [klein]-9B results on v1.1.
+
+### LLM-based Metrics
+
+GPT models score prompt following (**PF**), consistency (**Cons**), and perceptual quality (**PQ**). Set `OPENAI_API_KEY` before running the evaluator.
+
 ```bash
-export OPENAI_API_KEY = XXX
+export OPENAI_API_KEY="your_api_key"
 
 python metrics/evaluate_gpt.py \
   --annotations-jsonl benchmark/annotations.jsonl \
-  --crop-instruction-jsonl benchmark/crops/crop_instruction.jsonl \
+  --crop-instruction-jsonl benchmark/crops_human/crop_instruction.jsonl \
   --input-image-root benchmark \
-  --edited-image-root results/your_results \
-  --result-dir metrics/results/gpt/your_results \
+  --edited-image-root results/flux2_klein9b \
+  --result-dir metrics/results/gpt/flux2_klein9b \
   --mask-alignment-policy full-frame
 ```
 
-## Traditional Metrics
-Compute pixel-level similarity metrics:
+### Traditional Metrics
+
+Compute similarity metrics such as MSE, LPIPS, and PSNR.
 
 ```bash
-# MSE, LPIPS, PSNR...
 python metrics/evaluate_traditional.py \
   --annotations-jsonl benchmark/annotations.jsonl \
-  --crop-instruction-jsonl benchmark/crops/crop_instruction.jsonl \
+  --crop-instruction-jsonl benchmark/crops_human/crop_instruction.jsonl \
   --input-image-root benchmark \
-  --edited-image-root results/your_results \
+  --edited-image-root results/flux2_klein9b \
   --result-csv metrics/results/traditional/metric_summary.csv
 ```
 
-# Citation
+## Citation
 If you use this code or the benchmark in your research, please cite our paper:
 ```
 @misc{liu2026miragebenchmarkingaligningmultiinstance,
@@ -124,5 +140,5 @@ If you use this code or the benchmark in your research, please cite our paper:
 }
 ```
 
-# License
+## License
 This code is released under the [MIT License](LICENSE). The files in `metrics/editscore` are adapted from [EditScore](https://github.com/VectorSpaceLab/EditScore) and remain under the [Apache License 2.0](metrics/editscore/LICENSE).
