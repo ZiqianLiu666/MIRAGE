@@ -50,6 +50,7 @@ python quick_start.py --model qwen2511 --output-dir results/qwen2511
 ```
 
 To run on `MIRA-Bench-v1.0` instead, pass `--dataset ziqiangoodgood/MIRA-Bench-v1.0`.
+
 If GPU memory is insufficient, you can enable CPU offloading by adding `--cpu-offload model` or even `--cpu-offload sequential`.
 `--patch-ratio` is the fraction of the denoising steps handled by the region branches, i.e. 1 - ρ in the paper. The default of 0.4 is the setting we use on MIRA-Bench; for single-instruction benchmarks such as RefEdit-Bench we use 0.2.
 
