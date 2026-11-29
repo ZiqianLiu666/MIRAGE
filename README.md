@@ -36,7 +36,7 @@ source ~/.bashrc
 ```
 
 ## Quick Start
-To quickly try MIRAGE, you can run the following commands directly. The benchmark will be automatically downloaded from Hugging Face, so no manual setup is required.
+To quickly try MIRAGE, you can run the following commands directly. `MIRA-Bench-v1.1` will be automatically downloaded from Hugging Face, so no manual setup is required. (Pass --dataset ziqiangoodgood/MIRA-Bench-v1.0 to run on v1.0.)
 
 ```bash
 # FLUX.2 [klein]-9B + MIRAGE
@@ -82,8 +82,10 @@ python inference.py \
 # 3. Evaluation
 
 ## LLM-based Metrics
-**PF**, **Cons** and **PQ** are all judged by GPT models:
+**PF**, **Cons** and **PQ** are all judged by GPT models (requires `OPENAI_API_KEY`):
 ```bash
+export OPENAI_API_KEY = XXX
+
 python metrics/evaluate_gpt.py \
   --annotations-jsonl benchmark/annotations.jsonl \
   --crop-instruction-jsonl benchmark/crops/crop_instruction.jsonl \
