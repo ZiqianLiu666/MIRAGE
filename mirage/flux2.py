@@ -7,8 +7,8 @@ from diffusers.pipelines.flux2.pipeline_flux2 import compute_empirical_mu, retri
 from diffusers.utils.torch_utils import randn_tensor
 from tqdm import tqdm
 
-from .composition import compose
-from .geometry import bbox_to_latent, crop_cells, min_size_box
+from .composition import compose, target_mask
+from .geometry import crop_cells, region_boxes
 
 
 def _preprocess(pipe, image):
@@ -47,13 +47,7 @@ def run_flux2(
     generator=None,
     ablation_mode="full",
 ):
-    """MIRAGE on FLUX.2; optionally disable target or background replacement.
-
-    full: regional-to-global handover with reference background replacement.
-    bg_only: global denoising with background replacement, without regional pasting.
-    crop_only: paste regions at the same handover onto a globally denoised canvas,
-        without replacing the background with the reference.
-    """
+    """MIRAGE on FLUX.2 with target/background replacement ablations."""
     if ablation_mode not in ("full", "bg_only", "crop_only"):
         raise ValueError(f"Unknown ablation_mode: {ablation_mode!r}")
     replace_target = ablation_mode != "bg_only"
@@ -114,15 +108,15 @@ def run_flux2(
     full = encode(image, prompt)
     latent_hw = full["clean"].shape[-2:]
 
-    # Each region branch denoises its own crop, starting from the matching window of the
-    # global noise so that its latents can be pasted back into the global canvas.
+    # Regional branches start from matching windows of the global noise.
     branches = []
     for sub_prompt, bbox in zip(sub_prompts, bboxes):
-        box = min_size_box(bbox_to_latent(bbox, image.size, latent_hw), full["size"], latent_hw)
-        y1, y2, x1, x2 = box
-        crop = crop_cells(image, full["size"], latent_hw, box)
-        branch = encode(crop, sub_prompt, full["noise"][..., y1:y2, x1:x2].contiguous())
+        box, crop_box = region_boxes(bbox, image.size, full["size"], latent_hw)
+        cy1, cy2, cx1, cx2 = crop_box
+        crop = crop_cells(image, full["size"], latent_hw, crop_box)
+        branch = encode(crop, sub_prompt, full["noise"][..., cy1:cy2, cx1:cx2].contiguous())
         branch["box"] = box
+        branch["crop_box"] = crop_box
         branch["scheduler"] = copy.deepcopy(pipe.scheduler)
         branches.append(branch)
 
@@ -132,9 +126,10 @@ def run_flux2(
     timesteps, _ = retrieve_timesteps(scheduler, num_inference_steps, device, sigmas=sigmas, mu=mu)
     for branch in branches:
         retrieve_timesteps(branch["scheduler"], num_inference_steps, device, sigmas=sigmas, mu=mu)
+    mask = target_mask(full["clean"], [branch["box"] for branch in branches])
 
     def noised(clean, noise, i):
-        # forward diffusion of the reference to the noise level reached after step i
+        # Reference noise level after step i.
         sigma = scheduler.sigmas[i + 1].to(clean.dtype)
         return sigma * noise + (1 - sigma) * clean
 
@@ -145,9 +140,7 @@ def run_flux2(
     def restore_background(latents, i):
         canvas = noised(full["clean"], full["noise"], i)
         denoised = pipe._unpack_latents_with_ids(latents, full["ids"])
-        for y1, y2, x1, x2 in (branch["box"] for branch in branches):
-            canvas[..., y1:y2, x1:x2] = denoised[..., y1:y2, x1:x2]
-        return pipe._pack_latents(canvas)
+        return pipe._pack_latents(torch.where(mask, denoised, canvas))
 
     handover = int(len(timesteps) * patch_ratio)
     latents = full["latents"]
@@ -158,8 +151,7 @@ def run_flux2(
                 for branch in branches:
                     v = velocity(branch["latents"], branch, timestep)
                     branch["latents"] = branch["scheduler"].step(v, t, branch["latents"], return_dict=False)[0]
-            # When one replacement component is disabled, the global canvas must
-            # advance to the handover's noise level before continuing or pasting.
+            # Ablations advance the global canvas to the handover noise level.
             if not replace_target or not replace_background:
                 latents = global_step(latents, timestep, t)
                 if replace_background:
@@ -168,7 +160,11 @@ def run_flux2(
                 pasted = []
                 for branch in branches:
                     z = pipe._unpack_latents_with_ids(branch["latents"], branch["ids"])
-                    pasted.append((z, branch["box"], z - noised(branch["clean"], branch["noise"], i)))
+                    delta = z - noised(branch["clean"], branch["noise"], i)
+                    y1, y2, x1, x2 = branch["box"]
+                    cy1, _, cx1, _ = branch["crop_box"]
+                    target = (..., slice(y1 - cy1, y2 - cy1), slice(x1 - cx1, x2 - cx1))
+                    pasted.append((z[target], branch["box"], delta[target]))
                 canvas = (noised(full["clean"], full["noise"], i) if replace_background else
                           pipe._unpack_latents_with_ids(latents, full["ids"]))
                 latents = pipe._pack_latents(compose(canvas, pasted))

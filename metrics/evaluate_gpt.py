@@ -31,9 +31,9 @@ Use each item's crop_index exactly as supplied. Keep each item's reasoning conci
 """
 
 # Keep GPT prompts independent from the local EditScore evaluator.
-PQ_CONTEXT = """You are a professional digital artist. You will have to evaluate the effectiveness of the AI-generated image(s) based on given rules.
+PQ_CONTEXT = """You are a professional digital artist. Evaluate the edited image based on the rules below.
 
-IMPORTANT: You will have to give your output in this way (Keep your reasoning very concise and short.):
+IMPORTANT: Return your output in this format (keep your reasoning concise):
 {
 "reasoning" : "...",
 "score" : [...]
@@ -82,9 +82,8 @@ def parse_args():
     return parser.parse_args()
 
 
-def main(args=None, request_fn=None):
-    """Run shared scoring; request_fn optionally replaces the model transport."""
-    args = parse_args() if args is None else args
+def main():
+    args = parse_args()
     scale = args.score_range / 10
 
     def image_content(image):
@@ -94,8 +93,6 @@ def main(args=None, request_fn=None):
         return {"type": "image_url", "image_url": {"url": url, "detail": args.image_detail}}
 
     def request(model, content, name, schema):
-        if request_fn is not None:
-            return request_fn(model, content, name, schema)
         response = requests.post(
             args.openai_url,
             json={

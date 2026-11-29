@@ -27,72 +27,40 @@ class PresencePenalty(LogitsProcessor):
         return scores - seen.to(scores.dtype) * self.penalty
 
 
-def _load_json(text, required_keys=(), allow_array=True, any_keys=()):
-    """Read the explicit JSON answer, or a complete container with the expected fields."""
-    def matches(data):
-        if isinstance(data, dict):
-            return all(key in data for key in required_keys) and (not any_keys or any(key in data for key in any_keys))
-        if allow_array and isinstance(data, list):
-            return all(isinstance(item, dict) and matches(item) for item in data)
-        return False
-
+def _extract_json(text):
     fenced = re.search(r"```(?:json\b)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL)
     if fenced:
-        # An explicit answer block takes precedence over coordinates in prose.
-        # Decode the entire block so truncated containers cannot be salvaged.
-        data = json.loads(fenced[1].strip())
-        if matches(data):
-            return data
-        raise ValueError(f"VLM JSON answer does not match expected fields {required_keys}: {text!r}")
-    if "```" in text:
-        raise ValueError(f"VLM response contains an incomplete JSON code block: {text!r}")
-
-    decoder = json.JSONDecoder()
-    offset = 0
-    while match := re.search(r"[\[{]", text[offset:]):
-        data, end = decoder.raw_decode(text, offset + match.start())
-        if matches(data):
-            return data
-        # Skip the whole container, never reinterpret a nested object as an answer.
-        offset = end
-    raise ValueError(f"VLM response contains no JSON object or array with expected fields {required_keys}: {text!r}")
+        return json.loads(fenced[1].strip())
+    match = re.search(r"[\[{]", text)
+    if not match:
+        raise ValueError(f"No JSON found in VLM response: {text!r}")
+    data, _ = json.JSONDecoder().raw_decode(text, match.start())
+    return data
 
 
 def _grounding_box(values, yx=False):
-    """Validate a normalized model box before converting its coordinate order."""
     if not isinstance(values, list) or len(values) != 4:
-        raise ValueError("A bounding box must contain exactly four coordinates")
-    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in values):
-        raise ValueError("Bounding-box coordinates must be finite numbers")
-    if any(v < 0 or v > 1000 for v in values):
-        raise ValueError("Bounding-box coordinates must be between 0 and 1000")
-    if values[2] <= values[0] or values[3] <= values[1]:
-        raise ValueError("A bounding box must have positive width and height")
+        raise ValueError(f"Expected 4 box coordinates, got {values!r}")
     a, b, c, d = map(float, values)
+    if not all(math.isfinite(v) and 0 <= v <= 1000 for v in (a, b, c, d)) or c <= a or d <= b:
+        raise ValueError(f"Invalid bounding box: {values!r}")
     return [b, a, d, c] if yx else [a, b, c, d]
 
 
 def _parse_grounding_boxes(text, yx=False):
-    fenced = re.search(r"```(?:json\b)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL)
-    answer = fenced[1].strip() if fenced else re.sub(r"^-\s+", "", text.strip(), count=1)
-    try:
-        data = json.loads(answer)
-    except json.JSONDecodeError:
-        data = None
-    # A complete four-number answer is a box, even without a dictionary key.
-    # Never extract an unlabelled coordinate vector from explanatory prose.
-    if isinstance(data, list) and data and any(not isinstance(item, dict) for item in data):
+    data = _extract_json(text)
+    if isinstance(data, list) and data and not isinstance(data[0], dict):
         return [_grounding_box(data, yx=yx)]
 
-    data = _load_json(text, any_keys=("box_2d", "bbox_2d"))
     items = data if isinstance(data, list) else [data]
     boxes = []
     for item in items:
-        keys = [key for key in ("box_2d", "bbox_2d") if key in item]
-        if len(keys) != 1:
-            raise ValueError("A detection must specify exactly one coordinate convention")
-        key = keys[0]
-        boxes.append(_grounding_box(item[key], yx=key == "box_2d"))
+        if "box_2d" in item:
+            boxes.append(_grounding_box(item["box_2d"], yx=True))
+        elif "bbox_2d" in item:
+            boxes.append(_grounding_box(item["bbox_2d"], yx=False))
+        else:
+            raise ValueError(f"Missing box_2d/bbox_2d in detection: {item!r}")
     return boxes
 
 
@@ -130,26 +98,17 @@ def _locate_prompt(refer_object, box_key, yx):
 
 
 class VLM:
-    model_cls = AutoModelForMultimodalLM
     template_kwargs = {"enable_thinking": False}
     generation_tokens = 2048
-    grounding_tokens = None
     generation_kwargs = {"do_sample": False, "num_beams": 1}
-    text_generation_kwargs = {}
     box_key = "bbox_2d"
     box_yx = False
 
     def __init__(self, model_id, device, dtype):
         self.device = device
-        self.model = self.model_cls.from_pretrained(model_id, dtype=dtype, device_map=device).eval()
+        self.model = AutoModelForMultimodalLM.from_pretrained(model_id, dtype=dtype, device_map=device).eval()
         self.processor = AutoProcessor.from_pretrained(model_id, padding_side="left")
-        self.generate_kwargs = {"pad_token_id": self.processor.tokenizer.pad_token_id}
-
-    def generation_settings(self, vision=False):
-        return {
-            **self.generation_kwargs,
-            **({} if vision else self.text_generation_kwargs),
-        }
+        self.pad_token_id = self.processor.tokenizer.pad_token_id
 
     def chat(self, batch, max_new_tokens=None):
         inputs = self.processor.apply_chat_template(
@@ -161,29 +120,18 @@ class VLM:
             processor_kwargs={"padding": True},
             **self.template_kwargs,
         ).to(self.device)
-        vision = "pixel_values" in inputs
-        settings = self.generation_settings(vision)
-        if max_new_tokens is None:
-            max_new_tokens = (self.grounding_tokens if vision else None) or self.generation_tokens
+        settings = dict(self.generation_kwargs)
         presence_penalty = settings.pop("presence_penalty", 0.0)
         input_length = inputs["input_ids"].shape[1]
         if presence_penalty:
             settings["logits_processor"] = LogitsProcessorList([PresencePenalty(presence_penalty, input_length)])
-        output = self.model.generate(**inputs, max_new_tokens=max_new_tokens, **settings, **self.generate_kwargs)
+        output = self.model.generate(
+            **inputs,
+            max_new_tokens=max_new_tokens or self.generation_tokens,
+            pad_token_id=self.pad_token_id,
+            **settings,
+        )
         generated = output[:, input_length:]
-        eos_ids = self.model.generation_config.eos_token_id
-        eos_ids = {eos_ids} if isinstance(eos_ids, int) else set(eos_ids or [])
-        self.last_generation_stats = []
-        input_lengths = inputs["attention_mask"].sum(dim=1).tolist()
-        for input_tokens, token_ids in zip(input_lengths, generated.tolist(), strict=True):
-            eos_position = next((i for i, token in enumerate(token_ids) if token in eos_ids), None)
-            self.last_generation_stats.append({
-                "input_tokens": input_tokens,
-                "generated_tokens": len(token_ids) if eos_position is None else eos_position + 1,
-                "max_new_tokens": max_new_tokens,
-                "ended_with_eos": eos_position is not None,
-                "hit_token_limit": eos_position is None and len(token_ids) >= max_new_tokens,
-            })
         return self.processor.batch_decode(
             generated, skip_special_tokens=True, clean_up_tokenization_spaces=False
         )
@@ -199,35 +147,20 @@ class VLM:
             },
         ]
 
-    def parse_boxes(self, text):
-        return _parse_grounding_boxes(text, yx=self.box_yx)
-
     def iter_locate(self, images, phrases):
-        """Yield validated boxes so callers can save each success before a later error."""
         batch = [self.grounding_messages(image, phrase) for image, phrase in zip(images, phrases, strict=True)]
         if not batch:
             return
-        for phrase, text in zip(phrases, self.chat(batch, self.grounding_tokens or self.generation_tokens), strict=True):
-            try:
-                found = self.parse_boxes(text)
-            except (ValueError, TypeError, KeyError) as exc:
-                raise ValueError(
-                    f"{type(self).__name__} returned invalid grounding for {phrase!r}. "
-                    f"Raw response: {text!r}"
-                ) from exc
-            if not found:
-                raise ValueError(
-                    f"{type(self).__name__} found no box for {phrase!r}. Raw response: {text!r}"
-                )
+        for phrase, text in zip(phrases, self.chat(batch), strict=True):
+            found = _parse_grounding_boxes(text, yx=self.box_yx)
             if len(found) != 1:
-                raise ValueError(f"{type(self).__name__} returned {len(found)} boxes for {phrase!r}. Raw response: {text!r}")
+                raise ValueError(
+                    f"{type(self).__name__} returned {len(found)} boxes for {phrase!r}. Raw response: {text!r}"
+                )
             yield found[0]
 
-    def ground(self, images, phrases):
-        return list(self.iter_locate(images, phrases))
-
     def locate(self, images, phrases):
-        return self.ground(images, phrases)
+        return list(self.iter_locate(images, phrases))
 
 
 class Qwen35(VLM):
@@ -315,6 +248,8 @@ def parse_instructions(vlm, instructions):
 
         Now process the user input.
     """
+    if not instructions:
+        return []
     batch = [
         [
             {"role": "system", "content": [{"type": "text", "text": system_prompt}]},
@@ -323,22 +258,11 @@ def parse_instructions(vlm, instructions):
         for instruction in instructions
     ]
     parsed = []
-    if not batch:
-        return parsed
-    for instruction, text in zip(instructions, vlm.chat(batch, max_new_tokens=vlm.generation_tokens), strict=True):
-        try:
-            data = _load_json(text, required_keys=("Refer_object", "New_edit_instruction"), allow_array=False)
-            refs, edits = data["Refer_object"], data["New_edit_instruction"]
-            # Some models emit a scalar string instead of a one-element list.
-            refs = [refs] if isinstance(refs, str) else refs
-            edits = [edits] if isinstance(edits, str) else edits
-            if any(not isinstance(items, list) or not items for items in (refs, edits)):
-                raise ValueError("Instruction outputs must be nonempty lists")
-            if any(not isinstance(value, str) or not value.strip() for value in refs + edits):
-                raise ValueError("Targets and edit instructions must be nonempty strings")
-            parsed.append([(ref.strip(), inst.strip()) for ref, inst in zip(refs, edits, strict=True)])
-        except (ValueError, TypeError, KeyError) as exc:
-            raise ValueError(
-                f"{type(vlm).__name__} returned invalid edits for {instruction!r}. Raw response: {text!r}"
-            ) from exc
+    for text in vlm.chat(batch):
+        data = _extract_json(text)
+        refs, edits = data["Refer_object"], data["New_edit_instruction"]
+        # Some models emit a scalar string instead of a one-element list.
+        refs = [refs] if isinstance(refs, str) else refs
+        edits = [edits] if isinstance(edits, str) else edits
+        parsed.append([(ref.strip(), inst.strip()) for ref, inst in zip(refs, edits, strict=True)])
     return parsed

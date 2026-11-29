@@ -1,66 +1,19 @@
+"""MIRAGE adapter for Qwen-Image-Edit-2511."""
+
 import copy
 
 import numpy as np
 import torch
 import torch.nn.functional as F
-from diffusers.pipelines.qwenimage.pipeline_qwenimage_edit_plus import (
-    CONDITION_IMAGE_SIZE,
-    VAE_IMAGE_SIZE,
-    calculate_dimensions,
-    calculate_shift,
-    retrieve_timesteps,
-)
 from tqdm import tqdm
 
-from .composition import compose
-from .geometry import bbox_to_latent, crop_cells, min_size_box
+from .composition import compose, grid_to_tokens, target_mask, tokens_to_grid
+from .geometry import crop_cells, region_boxes
 
-# Latent cells of context kept around each box in its branch crop.
-CONTEXT_CELLS = 2
-# Qwen-Image-Edit works at a fixed resolution; a branch crop is upscaled at most this much per side.
-MAX_UPSCALE = 4
-# Width in latent cells of the soft ring around the boxes during the global stage.
-BLEND_CELLS = 2
+QWEN2511_MAX_UPSCALE = 4
 
 
-def _grid(tokens, latent_hw):
-    return tokens.reshape(tokens.shape[0], *latent_hw, tokens.shape[-1]).permute(0, 3, 1, 2)
-
-
-def _tokens(grid):
-    batch, channels, height, width = grid.shape
-    return grid.permute(0, 2, 3, 1).reshape(batch, height * width, channels)
-
-
-def _blend_weight(latent_hw, boxes, device, dtype):
-    """1 inside the boxes, fading linearly to 0 over BLEND_CELLS rings around them."""
-    weight = torch.zeros(1, 1, *latent_hw, device=device)
-    for y1, y2, x1, x2 in boxes:
-        weight[..., y1:y2, x1:x2] = 1.0
-    ring = weight
-    for step in range(1, BLEND_CELLS + 1):
-        ring = F.max_pool2d(ring, kernel_size=3, stride=1, padding=1)
-        weight = torch.maximum(weight, ring * (1.0 - step / (BLEND_CELLS + 1)))
-    return weight.to(dtype)
-
-
-def _per_step_weight(target, steps):
-    """Per-step blend weight w whose mean compounded effect (w + ... + w**steps) / steps hits target."""
-    goal = target.float()
-    low, high = torch.zeros_like(goal), torch.ones_like(goal)
-    for _ in range(60):
-        mid = 0.5 * (low + high)
-        effect = mid * (1.0 - mid.pow(steps)) / (steps * (1.0 - mid).clamp(min=1e-12))
-        below = effect < goal
-        low = torch.where(below, mid, low)
-        high = torch.where(below, high, mid)
-    w = 0.5 * (low + high)
-    w = torch.where(goal >= 1.0, 1.0, w)
-    w = torch.where(goal <= 0.0, 0.0, w)
-    return w.to(target.dtype)
-
-
-def _forward(pipe, latents, branch, text, timestep):
+def _qwen2511_forward(pipe, latents, branch, text, timestep):
     return pipe.transformer(
         hidden_states=torch.cat([latents, branch["cond"]], dim=1),
         timestep=timestep / 1000,
@@ -85,19 +38,29 @@ def run_qwen_image_edit(
     negative_prompt=" ",
 ):
     """MIRAGE on Qwen-Image-Edit-2511; `bboxes` are pixel boxes of `image`."""
+    from diffusers.pipelines.qwenimage.pipeline_qwenimage_edit_plus import (
+        CONDITION_IMAGE_SIZE,
+        VAE_IMAGE_SIZE,
+        calculate_dimensions,
+        calculate_shift,
+        retrieve_timesteps,
+    )
+
     device = pipe._execution_device
     dtype = pipe.transformer.dtype
     channels = pipe.transformer.config.in_channels // 4
     multiple_of = pipe.vae_scale_factor * 2
     use_cfg = true_cfg_scale > 1
 
-    def encode(img, text, target_area):
+    def encode(img, text, target_area, noise=None):
         ratio = img.width / img.height
         width, height = calculate_dimensions(target_area, ratio)
         width, height = int(width) // multiple_of * multiple_of, int(height) // multiple_of * multiple_of
         cond_width, cond_height = calculate_dimensions(target_area * (CONDITION_IMAGE_SIZE / VAE_IMAGE_SIZE), ratio)
         cond_image = pipe.image_processor.resize(img, int(cond_height), int(cond_width))
         vae_image = pipe.image_processor.preprocess(img, height=height, width=width).unsqueeze(2)
+        latent_hw = (height // multiple_of, width // multiple_of)
+        initial_latents = grid_to_tokens(noise) if noise is not None and noise.shape[-2:] == latent_hw else None
         latents, cond = pipe.prepare_latents(
             images=[vae_image.to(device=device, dtype=pipe.vae.dtype)],
             batch_size=1,
@@ -107,13 +70,13 @@ def run_qwen_image_edit(
             dtype=dtype,
             device=device,
             generator=generator,
+            latents=initial_latents,
         )
 
         def encode_text(t):
             embeds, mask = pipe.encode_prompt(image=[cond_image], prompt=t, device=device)
             return embeds.to(dtype), mask
 
-        latent_hw = (height // multiple_of, width // multiple_of)
         return {
             "size": (width, height),
             "latent_hw": latent_hw,
@@ -125,34 +88,30 @@ def run_qwen_image_edit(
         }
 
     def velocity(latents, branch, timestep):
-        v = _forward(pipe, latents, branch, branch["text"], timestep)
+        v = _qwen2511_forward(pipe, latents, branch, branch["text"], timestep)
         if branch["negative"] is None:
             return v
-        v_neg = _forward(pipe, latents, branch, branch["negative"], timestep)
+        v_neg = _qwen2511_forward(pipe, latents, branch, branch["negative"], timestep)
         combined = v_neg + true_cfg_scale * (v - v_neg)
         return combined * (torch.norm(v, dim=-1, keepdim=True) / torch.norm(combined, dim=-1, keepdim=True))
 
     full = encode(image, prompt, VAE_IMAGE_SIZE)
     latent_hw = full["latent_hw"]
-    noise = _grid(full["latents"], latent_hw)
-    clean = _grid(full["cond"], latent_hw)
+    noise = tokens_to_grid(full["latents"], latent_hw)
+    clean = tokens_to_grid(full["cond"], latent_hw)
 
-    # Branches run on upscaled crops with their own noise; at the handover their clean
-    # estimates are resampled to the canvas grid and re-noised with the global noise.
+    # Matching grids share noise; other crops are re-noised globally at handover.
     branches = []
     for sub_prompt, bbox in zip(sub_prompts, bboxes):
-        box = min_size_box(bbox_to_latent(bbox, image.size, latent_hw), full["size"], latent_hw)
-        y1, y2, x1, x2 = box
-        crop_box = (
-            max(0, y1 - CONTEXT_CELLS),
-            min(latent_hw[0], y2 + CONTEXT_CELLS),
-            max(0, x1 - CONTEXT_CELLS),
-            min(latent_hw[1], x2 + CONTEXT_CELLS),
-        )
+        box, crop_box = region_boxes(bbox, image.size, full["size"], latent_hw)
+        cy1, cy2, cx1, cx2 = crop_box
         crop = crop_cells(image, full["size"], latent_hw, crop_box)
-        crop_area = (crop_box[1] - crop_box[0]) * (crop_box[3] - crop_box[2]) * multiple_of**2
+        crop_area = (cy2 - cy1) * (cx2 - cx1) * multiple_of**2
         min_area = pipe.scheduler.config.base_image_seq_len * multiple_of**2
-        branch = encode(crop, sub_prompt, min(VAE_IMAGE_SIZE, max(crop_area * MAX_UPSCALE**2, min_area)))
+        branch = encode(
+            crop, sub_prompt, min(VAE_IMAGE_SIZE, max(crop_area * QWEN2511_MAX_UPSCALE**2, min_area)),
+            noise[..., cy1:cy2, cx1:cx2],
+        )
         branch["box"] = box
         branch["crop_box"] = crop_box
         branch["scheduler"] = copy.deepcopy(pipe.scheduler)
@@ -176,38 +135,39 @@ def run_qwen_image_edit(
         )
 
     def noised(x0, eps, i):
-        # forward diffusion to the noise level reached after step i
+        # Reference noise level after step i.
         sigma = scheduler.sigmas[i + 1].to(x0.dtype)
         return sigma * eps + (1 - sigma) * x0
 
     handover = int(len(timesteps) * patch_ratio)
-    weight = _blend_weight(latent_hw, [branch["box"] for branch in branches], clean.device, clean.dtype)
-    weight = _per_step_weight(weight, max(len(timesteps) - handover, 1))
+    mask = target_mask(clean, [branch["box"] for branch in branches])
 
     latents = full["latents"]
     for i, t in enumerate(tqdm(timesteps, leave=False)):
         timestep = t.expand(1).to(dtype)
         if i < handover - 1:
             for branch in branches:
-                v = velocity(branch["latents"], branch, timestep)
-                branch["latents"] = branch["scheduler"].step(v, t, branch["latents"], return_dict=False)[0]
+                local_t = branch["scheduler"].timesteps[i]
+                v = velocity(branch["latents"], branch, local_t.expand(1).to(dtype))
+                branch["latents"] = branch["scheduler"].step(v, local_t, branch["latents"], return_dict=False)[0]
         elif i == handover - 1:
             pasted = []
             for branch in branches:
-                v = velocity(branch["latents"], branch, timestep)
+                local_t = branch["scheduler"].timesteps[i]
+                v = velocity(branch["latents"], branch, local_t.expand(1).to(dtype))
                 x0 = branch["latents"] - branch["scheduler"].sigmas[i].to(dtype) * v
                 y1, y2, x1, x2 = branch["box"]
                 cy1, cy2, cx1, cx2 = branch["crop_box"]
-                x0 = F.adaptive_avg_pool2d(_grid(x0, branch["latent_hw"]).float(), (cy2 - cy1, cx2 - cx1))
+                x0 = F.adaptive_avg_pool2d(tokens_to_grid(x0, branch["latent_hw"]).float(), (cy2 - cy1, cx2 - cx1))
                 x0 = x0.to(dtype)[..., y1 - cy1 : y2 - cy1, x1 - cx1 : x2 - cx1]
                 pasted.append((noised(x0, noise[..., y1:y2, x1:x2], i), branch["box"], x0 - clean[..., y1:y2, x1:x2]))
-            latents = _tokens(compose(noised(clean, noise, i), pasted))
+            latents = grid_to_tokens(compose(noised(clean, noise, i), pasted))
         else:
             v = velocity(latents, full, timestep)
             latents = scheduler.step(v, t, latents, return_dict=False)[0]
             canvas = noised(clean, noise, i)
-            canvas = canvas + weight * (_grid(latents, latent_hw).to(canvas.dtype) - canvas)
-            latents = _tokens(canvas)
+            canvas = torch.where(mask, tokens_to_grid(latents, latent_hw).to(canvas.dtype), canvas)
+            latents = grid_to_tokens(canvas)
 
     latents = pipe._unpack_latents(latents, full["size"][1], full["size"][0], pipe.vae_scale_factor)
     latents = latents.to(pipe.vae.dtype)

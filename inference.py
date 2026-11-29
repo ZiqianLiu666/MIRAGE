@@ -1,24 +1,31 @@
 import argparse
 import json
 import os
-import tempfile
 import time
 from collections import defaultdict
 
+import diffusers
 import torch
-from diffusers import Flux2KleinPipeline, Flux2Pipeline, QwenImageEditPlusPipeline
 from PIL import Image
 from tqdm import tqdm
 
-from mirage.flux2 import run_flux2
-from mirage.qwen_image_edit import run_qwen_image_edit
-
-# pipeline class, checkpoint, default number of steps
+# Pipeline class name, HF repo id, and default inference steps.
 MODELS = {
-    "flux2_dev": (Flux2Pipeline, "black-forest-labs/FLUX.2-dev", 50),
-    "flux2_klein9b": (Flux2KleinPipeline, "black-forest-labs/FLUX.2-klein-base-9B", 50),
-    "qwen2511": (QwenImageEditPlusPipeline, "Qwen/Qwen-Image-Edit-2511", 40),
+    "flux2_dev": ("Flux2Pipeline", "black-forest-labs/FLUX.2-dev", 50),
+    "flux2_klein9b": ("Flux2KleinPipeline", "black-forest-labs/FLUX.2-klein-base-9B", 50),
+    "qwen2511": ("QwenImageEditPlusPipeline", "Qwen/Qwen-Image-Edit-2511", 40),
 }
+
+
+def save_image(image, path):
+    path = os.fspath(path)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    image.save(path)
+
+
+def output_complete(name, output_dir):
+    path = os.path.join(output_dir, name)
+    return os.path.isfile(path) and os.path.getsize(path) > 0
 
 
 def build_parser():
@@ -51,12 +58,13 @@ def load_jsonl(path):
 
 
 def load_pipeline(model, device, dtype, cpu_offload):
-    pipeline_cls, repo_id, _ = MODELS[model]
+    pipeline_name, repo_id, _ = MODELS[model]
+    pipeline_cls = getattr(diffusers, pipeline_name)
     pipe = pipeline_cls.from_pretrained(repo_id, torch_dtype=dtype)
     if cpu_offload == "model":
-        pipe.enable_model_cpu_offload()
+        pipe.enable_model_cpu_offload(device=device)
     elif cpu_offload == "sequential":
-        pipe.enable_sequential_cpu_offload()
+        pipe.enable_sequential_cpu_offload(device=device)
     else:
         pipe.to(device)
     return pipe
@@ -76,9 +84,7 @@ def main(args):
         raise ValueError("Duplicate image names in instruction JSONL")
     names = sorted(instructions)
     if args.skip_existing:
-        names = [name for name in names
-                 if not (os.path.isfile(os.path.join(args.output_dir, name))
-                         and os.path.getsize(os.path.join(args.output_dir, name)) > 0)]
+        names = [name for name in names if not output_complete(name, args.output_dir)]
         print(f"Skipping {len(instructions) - len(names)} completed images; {len(names)} images remaining.")
     if not names:
         print("No images remaining; no model loaded.")
@@ -96,9 +102,15 @@ def main(args):
     num_steps = args.num_steps or MODELS[args.model][2]
     os.makedirs(args.output_dir, exist_ok=True)
 
+    if args.model == "qwen2511":
+        from mirage.qwen_image_edit import run_qwen_image_edit
+    else:
+        from mirage.flux2 import run_flux2
+
     for name in tqdm(names):
         records = sorted(crops[name], key=lambda r: r["image"])
-        image = Image.open(os.path.join(args.image_root, name)).convert("RGB")
+        with Image.open(os.path.join(args.image_root, name)) as source:
+            image = source.convert("RGB")
         bboxes = [r["bbox"] for r in records]
         generator = torch.Generator(args.device).manual_seed(args.seed)
         options = dict(num_inference_steps=num_steps, patch_ratio=args.patch_ratio, generator=generator)
@@ -114,20 +126,9 @@ def main(args):
             edited = run_flux2(
                 pipe, image, instructions[name], sub_prompts, bboxes, guidance_scale=args.guidance_scale, **options
             )
-        tqdm.write(f"{name}: {time.perf_counter() - start:.1f}s")
-        output_path = os.path.join(args.output_dir, name)
-        os.makedirs(os.path.dirname(output_path), exist_ok=True)
-        # Publish a complete image atomically, so an interrupted save is retried.
-        with tempfile.NamedTemporaryFile(dir=os.path.dirname(output_path),
-                                         prefix=".mirage-", suffix=os.path.splitext(name)[1],
-                                         delete=False) as temporary:
-            temporary_path = temporary.name
-        try:
-            edited.save(temporary_path)
-            os.replace(temporary_path, output_path)
-        finally:
-            if os.path.exists(temporary_path):
-                os.remove(temporary_path)
+        tqdm.write(f"{name}: {image.width}x{image.height} -> {edited.width}x{edited.height}, "
+                   f"{time.perf_counter() - start:.1f}s")
+        save_image(edited, os.path.join(args.output_dir, name))
 
 
 if __name__ == "__main__":

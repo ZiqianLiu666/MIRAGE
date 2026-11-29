@@ -12,7 +12,7 @@ from huggingface_hub import snapshot_download
 import inference
 
 if __name__ == "__main__":
-    root = Path(snapshot_download("ziqiangoodgood/MIRAGE", repo_type="dataset")) / "benchmark"
+    root = Path(snapshot_download("ziqiangoodgood/MIRA-Bench-v1.0", repo_type="dataset")) / "benchmark"
     paths = {
         "--image-root": root,
         "--instruction-jsonl": root / "annotations.jsonl",

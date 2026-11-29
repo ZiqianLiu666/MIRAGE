@@ -2,7 +2,7 @@ import math
 
 from PIL import Image
 
-# FLUX.2's image processor rejects inputs smaller than 64 px on either side.
+# FLUX.2 requires at least 64 pixels per side.
 MIN_CROP_SIZE = 64
 
 
@@ -33,13 +33,22 @@ def grow(lo, hi, size, limit):
 
 
 def min_size_box(box, image_size, latent_hw):
-    """Grow a latent box until its crop is at least MIN_CROP_SIZE pixels on each side."""
+    """Expand the crop to the minimum pixel size."""
     width, height = image_size
     latent_h, latent_w = latent_hw
     y1, y2, x1, x2 = box
     y1, y2 = grow(y1, y2, math.ceil(MIN_CROP_SIZE / (height // latent_h)), latent_h)
     x1, x2 = grow(x1, x2, math.ceil(MIN_CROP_SIZE / (width // latent_w)), latent_w)
     return y1, y2, x1, x2
+
+
+def region_boxes(bbox, image_size, canvas_size, latent_hw, context_cells=2):
+    """Return the fixed target and its expanded input crop."""
+    target = bbox_to_latent(bbox, image_size, latent_hw)
+    y1, y2, x1, x2 = min_size_box(target, canvas_size, latent_hw)
+    y1, y2 = max(0, y1 - context_cells), min(latent_hw[0], y2 + context_cells)
+    x1, x2 = max(0, x1 - context_cells), min(latent_hw[1], x2 + context_cells)
+    return target, (y1, y2, x1, x2)
 
 
 def crop_cells(image, image_size, latent_hw, box):
