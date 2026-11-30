@@ -99,7 +99,9 @@ Use the same benchmark version, crop annotations, and output directory as in you
 
 ### LLM-based Metrics
 
-GPT models score prompt following (**PF**), consistency (**Cons**), and perceptual quality (**PQ**). Set `OPENAI_API_KEY` before running the evaluator.
+GPT models score prompt following (**PF**), consistency (**Cons**), and perceptual quality (**PQ**). 
+
+Don't forget to Set `OPENAI_API_KEY` before running the evaluator.
 
 ```bash
 export OPENAI_API_KEY="your_api_key"
