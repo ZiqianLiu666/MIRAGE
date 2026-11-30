@@ -64,11 +64,11 @@ If GPU memory is insufficient, you can enable CPU offloading by adding `--cpu-of
 
 The examples below assume you have downloaded MIRA-Bench v1.1 and its `benchmark/` directory is in the project root.
 
-### 2.1 Target Localization (Optional)
+### 2.1 Target Localization
 
-Use a VLM to decompose instructions and localize targets when you need to generate your own crops. With the benchmark's bundled crop annotations, go directly to [inference](#22-base-model--mirage).
+Use a VLM to decompose instructions and localize targets.
 
-`--vlm` accepts `qwen35` (Qwen3.5-9B, the default) or `gemma4` (Gemma 4 12B).
+`--vlm` accepts `qwen35` (Qwen3.5-9B) or `gemma4` (Gemma 4 12B).
 
 ```bash
 python crop_image.py \
@@ -82,14 +82,14 @@ python crop_image.py \
 
 ### 2.2 Base Model + MIRAGE
 
-Choose `flux2_klein9b`, `flux2_dev`, or `qwen2511` for `--model`. This example uses the crops bundled with v1.1. For v1.0 or the crops generated in Section 2.1, use `benchmark/crops/crop_instruction.jsonl`.
+Choose `flux2_klein9b`, `flux2_dev`, or `qwen2511` for `--model`.
 
 ```bash
 python inference.py \
   --model flux2_klein9b \
   --image-root benchmark \
   --instruction-jsonl benchmark/annotations.jsonl \
-  --crop-instruction-jsonl benchmark/crops_human/crop_instruction.jsonl \
+  --crop-instruction-jsonl benchmark/crops/crop_instruction.jsonl \
   --output-dir results/flux2_klein9b
 ```
 
@@ -106,7 +106,7 @@ export OPENAI_API_KEY="your_api_key"
 
 python metrics/evaluate_gpt.py \
   --annotations-jsonl benchmark/annotations.jsonl \
-  --crop-instruction-jsonl benchmark/crops_human/crop_instruction.jsonl \
+  --crop-instruction-jsonl benchmark/crops/crop_instruction.jsonl \
   --input-image-root benchmark \
   --edited-image-root results/flux2_klein9b \
   --result-dir metrics/results/gpt/flux2_klein9b \
@@ -120,7 +120,7 @@ Compute similarity metrics such as MSE, LPIPS, and PSNR.
 ```bash
 python metrics/evaluate_traditional.py \
   --annotations-jsonl benchmark/annotations.jsonl \
-  --crop-instruction-jsonl benchmark/crops_human/crop_instruction.jsonl \
+  --crop-instruction-jsonl benchmark/crops/crop_instruction.jsonl \
   --input-image-root benchmark \
   --edited-image-root results/flux2_klein9b \
   --result-csv metrics/results/traditional/metric_summary.csv
