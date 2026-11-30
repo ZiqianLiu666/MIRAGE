@@ -95,13 +95,11 @@ python inference.py \
 
 ## 3. Evaluation
 
-Use the same benchmark version, crop annotations, and output directory as in your inference run. The examples below evaluate the FLUX.2 [klein]-9B results on v1.1.
+Use the same benchmark version, crop annotations, and output directory as in your inference run.
 
 ### LLM-based Metrics
 
 GPT models score prompt following (**PF**), consistency (**Cons**), and perceptual quality (**PQ**). 
-
-Don't forget to Set `OPENAI_API_KEY` before running the evaluator.
 
 ```bash
 export OPENAI_API_KEY="your_api_key"
