@@ -23,8 +23,7 @@ We release **MIRA-Bench**, a benchmark designed to evaluate image editing models
 | [MIRA-Bench v1.1](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.1) | 200 real-world images | `crops_gemma4_vlm/` (main results), `crops_human/` (Oracle & eval) | [arXiv v2](https://arxiv.org/abs/2604.05180v2) |
 | [MIRA-Bench v1.0](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.0) | 100 synthetic images | `crops/` | [arXiv v1](https://arxiv.org/abs/2604.05180v1) |
 
-[jpg/benchmark_example.png]
-**Fig. 2: MIRA-Bench sample examples.** Examples containing 3, 4, and 5 similar instances. The colors in the instructions correspond to the respective editing regions.
+[jpg/benchmark_example.png] **Fig. 2: MIRA-Bench sample examples.** Examples containing 3, 4, and 5 similar instances. The colors in the instructions correspond to the respective editing regions.
 
 ## 1. Requirements
 Install the required dependencies:
