@@ -7,7 +7,7 @@
 
 [Benchmark](#benchmark-access) · [Quick Start](#quick-start) · [Inference](#2-inference) · [Evaluation](#3-evaluation)
 
-> **Abstract:** *Instruction-guided image editing models such as FLUX.2 and Qwen-Image-Edit exhibit severe over-editing and spatial misalignment in scenes containing multiple similar instances paired with compositional instructions. To systematically diagnose these failures, we introduce \bench, a benchmark of 200 real-world images featuring 3--5 similar instances and five simultaneous, instance-aligned editing instructions with ground-truth target masks. To address these limitations, we propose \methodlong (\method), a training-free framework that leverages a vision-language model to decompose complex instructions into regional sub-tasks. \method performs parallel regional denoising during early timesteps, injects target latents into the global latent space, and preserves unedited background integrity via a forward-diffusion reference trajectory. Extensive experiments on \bench and RefEdit-Bench show that \method consistently improves prompt following as well as target and background consistency across diverse backbones while reducing inference latency on FLUX.2 [Klein]. In a blinded human study, participants prefer \method over the base editors in 74.3\% of comparisons, and cross-instance leakage drops from 24.9\% to 5.6\%.*
+> **Abstract:** *Instruction-guided image editing models such as FLUX.2 and Qwen-Image-Edit exhibit severe over-editing and spatial misalignment in scenes containing multiple similar instances paired with compositional instructions. To systematically diagnose these failures, we introduce MIRA-Bench, a benchmark of 200 real-world images featuring 3–5 similar instances and five simultaneous, instance-aligned editing instructions with ground-truth target masks. To address these limitations, we propose Multi-Instance Regional Alignment via Guided Editing (MIRAGE), a training-free framework that leverages a vision-language model to decompose complex instructions into regional sub-tasks. MIRAGE performs parallel regional denoising during early timesteps, injects target latents into the global latent space, and preserves unedited background integrity via a forward-diffusion reference trajectory. Extensive experiments on MIRA-Bench and RefEdit-Bench show that MIRAGE consistently improves prompt following as well as target and background consistency across diverse backbones while reducing inference latency on FLUX.2 [Klein]. In a blinded human study, participants prefer MIRAGE over the base editors in 74.3% of comparisons, and cross-instance leakage drops from 24.9% to 5.6%.*
 
 ![overview](jpg/mybench_qualitative.png)
 **Fig. 1: Example images and instructions involving multiple similar instances and compositional edits.** Such scenarios are challenging for state-of-the-art models, which often introduce unintended modifications. In contrast, MIRAGE achieves precise instance-level editing while preserving background consistency.
@@ -42,7 +42,7 @@ source ~/.bashrc
 
 ### Quick Start
 
-`quick_start.py` downloads MIRA-Bench v1.1 from Hugging Face and uses the bundled Gemma 4 12B boxes (`crops_gemma4_vlm/`) by default to reproduce the main paper results. Choose one model to get started.
+`quick_start.py` downloads MIRA-Bench v1.1 and runs with `crops_gemma4_vlm/` (main results).
 
 ```bash
 # FLUX.2 [klein]-9B + MIRAGE
@@ -55,7 +55,7 @@ python quick_start.py --model flux2_dev --output-dir results/flux2_dev
 python quick_start.py --model qwen2511 --output-dir results/qwen2511
 ```
 
-Pass `--oracle` to use the human-annotated boxes (`crops_human/`, Oracle setting in the supplement), or `--dataset ziqiangoodgood/MIRA-Bench-v1.0` to use the v1.0 benchmark.
+Pass `--oracle` for `crops_human/`, or `--dataset ziqiangoodgood/MIRA-Bench-v1.0` for v1.0.
 
 If GPU memory is insufficient, you can enable CPU offloading by adding `--cpu-offload model` or even `--cpu-offload sequential`.
 `--patch-ratio` is the fraction of the denoising steps handled by the region branches, i.e. 1 - ρ in the paper. The default of 0.4 is the setting we use on MIRA-Bench; for single-instruction benchmarks such as RefEdit-Bench we use 0.2.
@@ -66,9 +66,7 @@ The examples below assume you have downloaded MIRA-Bench v1.1 and its `benchmark
 
 ### 2.1 Target Localization
 
-Use a VLM to decompose instructions and localize targets.
-
-`--vlm` accepts `qwen35` (Qwen3.5-9B) or `gemma4` (Gemma 4 12B).
+`--vlm` accepts `qwen35` (Qwen3.5-9B) or `gemma4` (Gemma 4 12B):
 
 ```bash
 python crop_image.py \
@@ -80,10 +78,9 @@ python crop_image.py \
   --vlm gemma4
 ```
 
-Choose `flux2_klein9b`, `flux2_dev`, or `qwen2511` for `--model`. To skip step 2.1, pass the bundled `benchmark/crops_gemma4_vlm/crop_instruction.jsonl` (main results) or `benchmark/crops_human/crop_instruction.jsonl` (Oracle) instead.
 ### 2.2 Base Model + MIRAGE
 
-Choose `flux2_klein9b`, `flux2_dev`, or `qwen2511` for `--model`.
+`--model` accepts `flux2_klein9b`, `flux2_dev`, or `qwen2511` (pass `benchmark/crops_gemma4_vlm/crop_instruction.jsonl` directly to skip 2.1).
 
 ```bash
 python inference.py \
@@ -96,9 +93,7 @@ python inference.py \
 
 ## 3. Evaluation
 
-Use the same benchmark version, crop annotations, and output directory as in your inference run.
-
-For MIRA-Bench v1.1, pass the ground-truth sub-instructions in `benchmark/crops_human/crop_instruction.jsonl` (for v1.0, use `benchmark/crops/crop_instruction.jsonl`).
+Use `benchmark/crops_human/crop_instruction.jsonl` for MIRA-Bench v1.1 (or `benchmark/crops/crop_instruction.jsonl` for v1.0).
 
 ### LLM-based Metrics
 
