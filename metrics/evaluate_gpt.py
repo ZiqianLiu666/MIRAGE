@@ -94,24 +94,24 @@ def main():
         return {"type": "image_url", "image_url": {"url": url, "detail": args.image_detail}}
 
     def request(model, content, name, schema):
-            payload = {
-                "model": model,
-                "messages": [{"role": "user", "content": content}],
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {"name": name, "strict": True, "schema": schema},
-                },
-            }
-            if args.reasoning_effort != "none":
-                payload["reasoning_effort"] = args.reasoning_effort
-            response = requests.post(
-                args.openai_url,
-                json=payload,
-                headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
-                timeout=180,
-            )
-            response.raise_for_status()
-            return json.loads(response.json()["choices"][0]["message"]["content"])
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": content}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": name, "strict": True, "schema": schema},
+            },
+        }
+        if args.reasoning_effort != "none":
+            payload["reasoning_effort"] = args.reasoning_effort
+        response = requests.post(
+            args.openai_url,
+            json=payload,
+            headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
+            timeout=180,
+        )
+        response.raise_for_status()
+        return json.loads(response.json()["choices"][0]["message"]["content"])
 
     def score_pq(source, edited):
         prompt = "\n".join([PQ_CONTEXT, PQ_RULE.replace("10", str(args.score_range))])
