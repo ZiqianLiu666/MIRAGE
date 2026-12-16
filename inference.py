@@ -42,7 +42,7 @@ def build_parser():
         help="fraction of the denoising steps run by the region branches, i.e. 1 - rho",
     )
     parser.add_argument("--num-steps", type=int, help="defaults to 50 for FLUX.2 and 40 for Qwen")
-    parser.add_argument("--guidance-scale", type=float, default=4.0, help="true CFG scale for Qwen")
+    parser.add_argument("--guidance-scale", type=float, default=4.0, help="guidance scale (true CFG scale for Qwen)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
