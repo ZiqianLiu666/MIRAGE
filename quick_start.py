@@ -20,12 +20,19 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     root = Path(snapshot_download(args.dataset, repo_type="dataset")) / "benchmark"
-    if args.oracle:
-        crop_jsonl = root / "crops_human" / "crop_instruction.jsonl"
+    if args.dataset == "ziqiangoodgood/MIRA-Bench-v1.0":
+        if args.oracle:
+            parser.error("--oracle is only supported for MIRA-Bench v1.1.")
+        crop_dir = "crops"
     else:
-        crop_jsonl = root / "crops_gemma4_vlm" / "crop_instruction.jsonl"
-        if not crop_jsonl.is_file():
-            crop_jsonl = root / "crops" / "crop_instruction.jsonl"
+        crop_dir = "crops_human" if args.oracle else "crops_gemma4_vlm"
+    
+    crop_jsonl = root / crop_dir / "crop_instruction.jsonl"
+    
+    if not crop_jsonl.is_file():
+        raise FileNotFoundError(f"Missing crop annotations: {crop_jsonl}")
+    
+    print(f"Using crop annotations: {crop_dir}")
 
     args.image_root = str(root)
     args.instruction_jsonl = str(root / "annotations.jsonl")
