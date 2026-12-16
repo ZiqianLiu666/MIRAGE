@@ -12,18 +12,19 @@ from huggingface_hub import snapshot_download
 
 import inference
 
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--dataset", default="ziqiangoodgood/MIRA-Bench-v1.1")
+    parser.add_argument("--oracle", action="store_true")
     known, rest = parser.parse_known_args(sys.argv[1:])
 
     root = Path(snapshot_download(known.dataset, repo_type="dataset")) / "benchmark"
-    crop_jsonl = root / "crops_human" / "crop_instruction.jsonl"
-    if not crop_jsonl.is_file():
-        crop_jsonl = root / "crops" / "crop_instruction.jsonl"
-    if not crop_jsonl.is_file():
-        raise FileNotFoundError(f"No crop_instruction.jsonl in {root / 'crops_human'} or {root / 'crops'}")
+    if known.oracle:
+        crop_jsonl = root / "crops_human" / "crop_instruction.jsonl"
+    else:
+        crop_jsonl = root / "crops_gemma4_vlm" / "crop_instruction.jsonl"
+        if not crop_jsonl.is_file():
+            crop_jsonl = root / "crops" / "crop_instruction.jsonl"
 
     paths = {
         "--image-root": root,
