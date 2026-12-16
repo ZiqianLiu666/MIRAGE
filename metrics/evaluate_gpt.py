@@ -71,14 +71,15 @@ def parse_args():
     parser.add_argument(
         "--mask-alignment-policy", required=True, choices=MASK_ALIGNMENT_POLICIES, help=MASK_ALIGNMENT_HELP
     )
-    parser.add_argument("--sc-model", default="gpt-5.1", help="judge for prompt following and consistency")
-    parser.add_argument("--pq-model", default="gpt-5.1", help="judge for perceptual quality")
+    parser.add_argument("--sc-model", default="gpt-5.6-terra", help="judge for prompt following and consistency")
+    parser.add_argument("--pq-model", default="gpt-5.6-terra", help="judge for perceptual quality")
     parser.add_argument("--metrics", default="all", choices=["all", "sc", "pq"])
     parser.add_argument(
         "--score-range", type=int, default=25, help="scores are asked on [0, score-range] and rescaled to [0, 10]"
     )
-    parser.add_argument("--image-detail", default="high", choices=["auto", "low", "high"])
+    parser.add_argument("--image-detail", default="auto", choices=["auto", "low", "high"])
     parser.add_argument("--openai-url", default="https://api.openai.com/v1/chat/completions")
+    parser.add_argument("--reasoning-effort", default="medium", choices=["none", "low", "medium", "high"])
     return parser.parse_args()
 
 
@@ -93,21 +94,24 @@ def main():
         return {"type": "image_url", "image_url": {"url": url, "detail": args.image_detail}}
 
     def request(model, content, name, schema):
-        response = requests.post(
-            args.openai_url,
-            json={
+            payload = {
                 "model": model,
                 "messages": [{"role": "user", "content": content}],
                 "response_format": {
                     "type": "json_schema",
                     "json_schema": {"name": name, "strict": True, "schema": schema},
                 },
-            },
-            headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
-            timeout=180,
-        )
-        response.raise_for_status()
-        return json.loads(response.json()["choices"][0]["message"]["content"])
+            }
+            if args.reasoning_effort != "none":
+                payload["reasoning_effort"] = args.reasoning_effort
+            response = requests.post(
+                args.openai_url,
+                json=payload,
+                headers={"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"},
+                timeout=180,
+            )
+            response.raise_for_status()
+            return json.loads(response.json()["choices"][0]["message"]["content"])
 
     def score_pq(source, edited):
         prompt = "\n".join([PQ_CONTEXT, PQ_RULE.replace("10", str(args.score_range))])
