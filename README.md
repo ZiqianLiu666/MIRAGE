@@ -40,7 +40,7 @@ echo 'export HF_TOKEN=xxx' >> ~/.bashrc
 source ~/.bashrc
 ```
 
-### Quick Start
+## Quick Start
 
 `quick_start.py` downloads MIRA-Bench v1.1 and runs with `crops_gemma4_vlm/` (main results).
 
