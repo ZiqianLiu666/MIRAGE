@@ -21,7 +21,7 @@ def parse_args():
     parser.add_argument("--sc-backbone", default="qwen3vl_vllm", choices=["qwen3vl", "qwen3vl_vllm"])
     parser.add_argument("--sc-model-name-or-path", default="Qwen/Qwen3-VL-8B-Instruct")
     parser.add_argument("--sc-lora-path", help="EditScore LoRA, e.g. EditScore/EditScore-Qwen3-VL-8B-Instruct")
-    parser.add_argument("--pq-model", default="gpt-5.1")
+    parser.add_argument("--pq-model", default="gpt-5.6-terra")
     parser.add_argument("--openai-url", default="https://api.openai.com/v1/chat/completions")
     parser.add_argument("--num-pass", type=int, default=1)
     parser.add_argument("--temperature", type=float, default=0.7)
