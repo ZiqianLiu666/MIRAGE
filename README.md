@@ -18,13 +18,13 @@ We release **MIRA-Bench**, a benchmark designed to evaluate image editing models
 
 ### Benchmark Versions
 
-| Version | Images | Crop instructions | Paper |
+| Version | Images | Bundled crop annotations | Paper |
 | --- | --- | --- | --- |
-| [MIRA-Bench v1.1](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.1) | 200 real-world images | `benchmark/crops_human/crop_instruction.jsonl` | [arXiv v2](https://arxiv.org/abs/2604.05180v2) |
-| [MIRA-Bench v1.0](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.0) | 100 synthetic images | `benchmark/crops/crop_instruction.jsonl` | [arXiv v1](https://arxiv.org/abs/2604.05180v1) |
+| [MIRA-Bench v1.1](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.1) | 200 real-world images | `crops_gemma4_vlm/` (main results), `crops_human/` (Oracle & eval) | [arXiv v2](https://arxiv.org/abs/2604.05180v2) |
+| [MIRA-Bench v1.0](https://huggingface.co/datasets/ziqiangoodgood/MIRA-Bench-v1.0) | 100 synthetic images | `crops/` | [arXiv v1](https://arxiv.org/abs/2604.05180v1) |
 
-![benchmark](jpg/benchmark_example.png)
-**Fig. 2: MIRA-Bench sample examples.** Easy (top) and hard (bottom) examples containing 3, 4, and 5 similar instances. The colors in the instructions correspond to the respective editing regions.
+[jpg/benchmark_example.png]
+**Fig. 2: MIRA-Bench sample examples.** Examples containing 3, 4, and 5 similar instances. The colors in the instructions correspond to the respective editing regions.
 
 ## 1. Requirements
 Install the required dependencies:
@@ -42,7 +42,7 @@ source ~/.bashrc
 
 ### Quick Start
 
-`quick_start.py` downloads MIRA-Bench v1.1 from Hugging Face and uses its bundled crop annotations. Choose one model to get started.
+`quick_start.py` downloads MIRA-Bench v1.1 from Hugging Face and uses the bundled Gemma 4 12B boxes (`crops_gemma4_vlm/`) by default to reproduce the main paper results. Choose one model to get started.
 
 ```bash
 # FLUX.2 [klein]-9B + MIRAGE
@@ -55,7 +55,7 @@ python quick_start.py --model flux2_dev --output-dir results/flux2_dev
 python quick_start.py --model qwen2511 --output-dir results/qwen2511
 ```
 
-Pass `--dataset ziqiangoodgood/MIRA-Bench-v1.0` to use the original benchmark. The script locates the crop annotations for either version automatically.
+Pass `--oracle` to use the human-annotated boxes (`crops_human/`, Oracle setting in the supplement), or `--dataset ziqiangoodgood/MIRA-Bench-v1.0` to use the v1.0 benchmark.
 
 If GPU memory is insufficient, you can enable CPU offloading by adding `--cpu-offload model` or even `--cpu-offload sequential`.
 `--patch-ratio` is the fraction of the denoising steps handled by the region branches, i.e. 1 - ρ in the paper. The default of 0.4 is the setting we use on MIRA-Bench; for single-instruction benchmarks such as RefEdit-Bench we use 0.2.
@@ -80,6 +80,7 @@ python crop_image.py \
   --vlm gemma4
 ```
 
+Choose `flux2_klein9b`, `flux2_dev`, or `qwen2511` for `--model`. To skip step 2.1, pass the bundled `benchmark/crops_gemma4_vlm/crop_instruction.jsonl` (main results) or `benchmark/crops_human/crop_instruction.jsonl` (Oracle) instead.
 ### 2.2 Base Model + MIRAGE
 
 Choose `flux2_klein9b`, `flux2_dev`, or `qwen2511` for `--model`.
@@ -97,6 +98,8 @@ python inference.py \
 
 Use the same benchmark version, crop annotations, and output directory as in your inference run.
 
+For MIRA-Bench v1.1, pass the ground-truth sub-instructions in `benchmark/crops_human/crop_instruction.jsonl` (for v1.0, use `benchmark/crops/crop_instruction.jsonl`).
+
 ### LLM-based Metrics
 
 GPT models score prompt following (**PF**), consistency (**Cons**), and perceptual quality (**PQ**). 
@@ -106,7 +109,7 @@ export OPENAI_API_KEY="your_api_key"
 
 python metrics/evaluate_gpt.py \
   --annotations-jsonl benchmark/annotations.jsonl \
-  --crop-instruction-jsonl benchmark/crops/crop_instruction.jsonl \
+  --crop-instruction-jsonl benchmark/crops_human/crop_instruction.jsonl \
   --input-image-root benchmark \
   --edited-image-root results/flux2_klein9b \
   --result-dir metrics/results/gpt/flux2_klein9b \
@@ -120,7 +123,7 @@ Compute similarity metrics such as MSE, LPIPS, and PSNR.
 ```bash
 python metrics/evaluate_traditional.py \
   --annotations-jsonl benchmark/annotations.jsonl \
-  --crop-instruction-jsonl benchmark/crops/crop_instruction.jsonl \
+  --crop-instruction-jsonl benchmark/crops_human/crop_instruction.jsonl \
   --input-image-root benchmark \
   --edited-image-root results/flux2_klein9b \
   --result-csv metrics/results/traditional/metric_summary.csv
