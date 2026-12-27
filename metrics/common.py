@@ -114,18 +114,10 @@ def evaluate(args, score_pq=None, score_sc=None):
     edit_path = os.path.join(args.result_dir, "per_edit_results.jsonl")
     image_path = os.path.join(args.result_dir, "per_image_results.jsonl")
 
-    resume = getattr(args, "resume", False) and os.path.isfile(image_path)
-    image_rows = load_jsonl(image_path) if resume else []
-    edit_rows = load_jsonl(edit_path) if (resume and os.path.isfile(edit_path)) else []
-    done = {row["image"] for row in image_rows}
-    if done:
-        selected = [(key, sample) for key, sample in selected if sample[0] not in done]
-        tqdm.write(f"Resuming: skipping {len(done)} completed images; {len(selected)} remaining.")
-
-    mode = "a" if resume else "w"
+    edit_rows, image_rows = [], []
     with (
-        open(edit_path, mode, encoding="utf-8") as edit_file,
-        open(image_path, mode, encoding="utf-8") as image_file,
+        open(edit_path, "w", encoding="utf-8") as edit_file,
+        open(image_path, "w", encoding="utf-8") as image_file,
     ):
         for key, (name, _, masks, edits) in tqdm(selected):
             source = Image.open(os.path.join(args.input_image_root, name)).convert("RGB")
