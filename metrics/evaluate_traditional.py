@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 from tqdm import tqdm
 
-from common import load_samples, polygon_mask, select_evaluation_samples
+from common import MASK_ALIGNMENT_HELP, MASK_ALIGNMENT_POLICIES, load_samples, polygon_mask, project_image, select_evaluation_samples
 from traditional import MetricsCalculator
 
 COLUMNS = ["Structure Distance", "PSNR", "LPIPS", "MSE", "SSIM", "CLIP Whole", "CLIP Edited"]
@@ -22,10 +22,9 @@ def parse_args():
     parser.add_argument("--input-image-root", required=True)
     parser.add_argument("--edited-image-root", required=True)
     parser.add_argument("--result-csv", required=True)
+    parser.add_argument("--mask-alignment-policy", default="full-frame", choices=MASK_ALIGNMENT_POLICIES, help=MASK_ALIGNMENT_HELP)
     parser.add_argument("--device", default="cuda")
-    parser.add_argument(
-        "--skip-missing-edits", action="store_true", help="Skip samples without an edited image."
-    )
+    parser.add_argument("--skip-missing-edits", action="store_true", help="Skip samples without an edited image.")
     return parser.parse_args()
 
 
@@ -46,11 +45,10 @@ def main():
         edit_masks = []
         for i in edits:
             mask = Image.fromarray(polygon_mask(masks[i], source.size))
-            if mask.size != edited.size:
-                mask = mask.resize(edited.size, Image.Resampling.NEAREST)
+            mask = project_image(mask, edited.size, args.mask_alignment_policy, Image.Resampling.NEAREST)
             edit_masks.append(np.array(mask)[:, :, None].repeat(3, axis=2))
         background = 1 - np.maximum.reduce(np.stack(edit_masks, axis=0))
-        source = source.resize(edited.size, resample=Image.Resampling.BILINEAR)
+        source = project_image(source, edited.size, args.mask_alignment_policy, Image.Resampling.BILINEAR)
 
         scores["Structure Distance"].append(calculator.structure_distance(source, edited))
         scores["PSNR"].append(calculator.psnr_score(source, edited, background))
