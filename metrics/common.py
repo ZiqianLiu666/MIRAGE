@@ -67,18 +67,22 @@ def polygon_mask(mask, size):
     return np.array(canvas)
 
 
-def project_mask(mask, size, policy):
+def project_image(image, size, policy, resample=Image.Resampling.NEAREST):
     if policy == "source-frame":
-        return mask
+        return image
     if policy == "full-frame":
-        return mask if mask.size == size else mask.resize(size, Image.Resampling.NEAREST)
-    width, height = mask.size
+        return image if image.size == size else image.resize(size, resample)
+    width, height = image.size
     if width * height > 1024 * 1024:
         scale = math.sqrt(1024 * 1024 / (width * height))
-        mask = mask.resize((int(width * scale), int(height * scale)), Image.Resampling.NEAREST)
-    left = (mask.width - size[0]) // 2
-    top = (mask.height - size[1]) // 2
-    return mask.crop((left, top, left + size[0], top + size[1]))
+        image = image.resize((int(width * scale), int(height * scale)), resample)
+    left = (image.width - size[0]) // 2
+    top = (image.height - size[1]) // 2
+    return image.crop((left, top, left + size[0], top + size[1]))
+
+
+def project_mask(mask, size, policy):
+    return project_image(mask, size, policy, Image.Resampling.NEAREST)
 
 
 def masked_pair(source, edited, mask, policy):
@@ -110,10 +114,18 @@ def evaluate(args, score_pq=None, score_sc=None):
     edit_path = os.path.join(args.result_dir, "per_edit_results.jsonl")
     image_path = os.path.join(args.result_dir, "per_image_results.jsonl")
 
-    edit_rows, image_rows = [], []
+    resume = getattr(args, "resume", False) and os.path.isfile(image_path)
+    image_rows = load_jsonl(image_path) if resume else []
+    edit_rows = load_jsonl(edit_path) if (resume and os.path.isfile(edit_path)) else []
+    done = {row["image"] for row in image_rows}
+    if done:
+        selected = [(key, sample) for key, sample in selected if sample[0] not in done]
+        tqdm.write(f"Resuming: skipping {len(done)} completed images; {len(selected)} remaining.")
+
+    mode = "a" if resume else "w"
     with (
-        open(edit_path, "w", encoding="utf-8") as edit_file,
-        open(image_path, "w", encoding="utf-8") as image_file,
+        open(edit_path, mode, encoding="utf-8") as edit_file,
+        open(image_path, mode, encoding="utf-8") as image_file,
     ):
         for key, (name, _, masks, edits) in tqdm(selected):
             source = Image.open(os.path.join(args.input_image_root, name)).convert("RGB")
