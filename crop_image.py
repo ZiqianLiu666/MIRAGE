@@ -22,7 +22,7 @@ def parse_args():
     mode.add_argument("--resume", action="store_true", help="skip images whose crop files are already saved")
     mode.add_argument("--overwrite", dest="resume", action="store_false", help="recompute all images (default)")
     parser.set_defaults(resume=False)
-    parser.add_argument("--vlm", default="qwen35", choices=BACKENDS)
+    parser.add_argument("--vlm", default="gemma4", choices=BACKENDS)
     parser.add_argument("--vlm-model-id", help="override the default checkpoint of --vlm")
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42, help="random seed for model sampling")
